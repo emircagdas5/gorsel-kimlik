@@ -69,6 +69,13 @@ table.t td{padding:0 22px;height:55px;letter-spacing:.06em}
   .notlar .madde{border-top:1px solid rgba(43,43,43,.3);padding:14px 0;font-weight:300;font-size:16px;line-height:1.55;white-space:pre-wrap}
   .notlar .madde b{display:block;font-weight:400;font-size:11.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--altin);margin-bottom:4px}
   .notlar .satir{display:flex;gap:8px;flex-wrap:wrap;margin-top:22px;font-size:11px;letter-spacing:.16em;text-transform:uppercase}
+  .not-kutu input{width:100%;max-width:320px;display:block;margin-bottom:8px;padding:10px 14px;font:300 16px/1.4 "Jost",sans-serif;color:var(--murekkep);background:var(--fildisi);border:1px solid rgba(43,43,43,.35);border-radius:0}
+  .digerleri .madde,.notlar .madde{border-top:1px solid rgba(43,43,43,.3);padding:12px 0;font-weight:300;font-size:16px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+  .digerleri{margin-bottom:12px}
+  .digerleri .madde b,.notlar .madde b{display:block;font-weight:400;font-size:11.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--altin);margin-bottom:4px}
+  .madde.benim b{color:var(--zumrut)}
+  .not-kutu .durum{margin-top:10px;font-weight:300;font-size:13px;color:var(--taupe)}
+  .notlar .sayfa-adi{margin-top:26px;font-size:11.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--murdum)}
 }
 @media print{.ust-serit,.not-serit,.not-kutu,.notlar{display:none!important}.sayfa,.cerceve{display:contents}}
 
@@ -321,17 +328,59 @@ table.t td{padding:0 22px;height:55px;letter-spacing:.06em}
 <script>
 (function () {
   'use strict';
-  var ANAHTAR = 'kilavuz-notlar-s03';
+  var YEREL = 'kilavuz-ortak-v1';
+  var KIMLIK = 'kilavuz-kimlik-v1';
+  var ORTAK = 'https://textdb.online/';
+  var ORTAK_ANAHTAR = 'kv0b87accc3045f2c934497ce7';
 
-  // notlarin durdugu yer: tek noktadan okunur ve yazilir, ileride ortak bir depoya baglanabilir
-  var depo = {
-    oku: function () { try { return JSON.parse(localStorage.getItem(ANAHTAR) || '{}'); } catch (e) { return {}; } },
-    yaz: function (hepsi) { try { localStorage.setItem(ANAHTAR, JSON.stringify(hepsi)); } catch (e) {} }
-  };
+  function yerelOku(a, yok) { try { var v = JSON.parse(localStorage.getItem(a)); return v == null ? yok : v; } catch (e) { return yok; } }
+  function yerelYaz(a, v) { try { localStorage.setItem(a, JSON.stringify(v)); } catch (e) {} }
+
+  var kimlik = yerelOku(KIMLIK, null);
+  if (!kimlik || !kimlik.id) { kimlik = { id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36), ad: '' }; yerelYaz(KIMLIK, kimlik); }
+
+  // notlar: { kimlik: {s: sayfa anahtari, a: ad, m: metin, t: zaman} }; bos metin silinmis not demektir
+  var notlar = yerelOku(YEREL, {});
+  var ortakDurum = 'bekliyor';
+
+  function birlestir(uzak) {
+    var degisti = false, eksik = false, k;
+    for (k in uzak) if (Object.prototype.hasOwnProperty.call(uzak, k)) {
+      var u = uzak[k];
+      if (!u || typeof u.t !== 'number' || typeof u.m !== 'string' || typeof u.s !== 'string') continue;
+      if (!notlar[k] || notlar[k].t < u.t) { notlar[k] = { s: u.s, a: String(u.a || ''), m: u.m, t: u.t }; degisti = true; }
+    }
+    for (k in notlar) if (Object.prototype.hasOwnProperty.call(notlar, k)) {
+      if (!uzak[k] || uzak[k].t < notlar[k].t) eksik = true;
+    }
+    if (degisti) yerelYaz(YEREL, notlar);
+    return { degisti: degisti, eksik: eksik };
+  }
+  function ortakOku() {
+    return fetch(ORTAK + ORTAK_ANAHTAR + '?t=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('okuma');
+      return r.text();
+    }).then(function (t) { var o = {}; try { o = t ? JSON.parse(t) : {}; } catch (e) { o = {}; } return (o && typeof o === 'object') ? o : {}; });
+  }
+  function ortakYaz() {
+    var f = new URLSearchParams(); f.set('key', ORTAK_ANAHTAR); f.set('value', JSON.stringify(notlar));
+    return fetch(ORTAK + 'update', { method: 'POST', body: f }).then(function (r) { if (!r.ok) throw new Error('yazma'); });
+  }
+  var surüyor = false;
+  function esitle() {
+    if (surüyor) return Promise.resolve();
+    surüyor = true;
+    return ortakOku().then(function (uzak) {
+      var s = birlestir(uzak);
+      ortakDurum = 'acik';
+      if (s.degisti) herseyiYansit();
+      if (s.eksik) return ortakYaz();
+    }).catch(function () { ortakDurum = 'kapali'; }).then(function () { surüyor = false; durumYaz(); });
+  }
 
   var sayfalar = Array.prototype.slice.call(document.querySelectorAll('section.s'));
   var toplam = sayfalar.length;
-  var basliklar = [];
+  var basliklar = [], anahtarlar = [], yansiticilar = [];
 
   function baslik(s, n) {
     var b = s.querySelector('.bas') || s.querySelector('h1');
@@ -341,110 +390,146 @@ table.t td{padding:0 22px;height:55px;letter-spacing:.06em}
     if (n === toplam) return 'Kapanış';
     return 'Görsel';
   }
-  function etiket(n) { return 'Sayfa ' + n + ' (' + basliklar[n - 1] + ')'; }
+  function etiket(i) { return 'Sayfa ' + (i + 1) + ' (' + basliklar[i] + ')'; }
   function gonder(metin) { window.open('https://wa.me/?text=' + encodeURIComponent(metin), '_blank', 'noopener'); }
   function dugme(yazi, sinif) { var d = document.createElement('button'); d.type = 'button'; d.textContent = yazi; if (sinif) d.className = sinif; return d; }
-
-  var serit = document.createElement('div'); serit.className = 'ust-serit';
-  var ad = document.createElement('span'); ad.textContent = 'Görsel Kimlik Kılavuzu';
-  var notDugme = dugme('Notlarım');
-  serit.appendChild(ad); serit.appendChild(notDugme);
-  document.body.insertBefore(serit, document.body.firstChild);
-
-  var liste = document.createElement('div'); liste.className = 'notlar';
-  document.body.appendChild(liste);
-
-  function sayac() {
-    var k = Object.keys(depo.oku()).length;
-    notDugme.textContent = liste.classList.contains('acik') ? 'Kılavuza dön' : (k ? 'Notlarım (' + k + ')' : 'Notlarım');
-    notDugme.className = k && !liste.classList.contains('acik') ? 'dolu' : '';
+  function el(tur, sinif, yazi) { var e = document.createElement(tur); if (sinif) e.className = sinif; if (yazi != null) e.textContent = yazi; return e; }
+  function benimId(anahtar) { return kimlik.id + '|' + anahtar; }
+  function sayfaNotlari(anahtar) {
+    var o = [];
+    for (var k in notlar) if (Object.prototype.hasOwnProperty.call(notlar, k) && notlar[k].s === anahtar && notlar[k].m) o.push({ k: k, n: notlar[k] });
+    return o.sort(function (a, b) { return a.n.t - b.n.t; });
+  }
+  function tumNotSayisi() { var c = 0; for (var k in notlar) if (Object.prototype.hasOwnProperty.call(notlar, k) && notlar[k].m) c++; return c; }
+  function notSatiri(x) {
+    var m = el('div', 'madde' + (x.k.split('|')[0] === kimlik.id ? ' benim' : ''));
+    m.appendChild(el('b', '', x.n.a || 'İsimsiz'));
+    m.appendChild(document.createTextNode(x.n.m));
+    return m;
   }
 
+  var serit = el('div', 'ust-serit');
+  var notDugme = dugme('Notlar');
+  serit.appendChild(el('span', '', 'Görsel Kimlik Kılavuzu')); serit.appendChild(notDugme);
+  document.body.insertBefore(serit, document.body.firstChild);
+  var liste = el('div', 'notlar');
+  document.body.appendChild(liste);
+  var durumYazilari = [];
+  function durumMetni() {
+    return ortakDurum === 'acik' ? 'Notlar ortaktır: bağlantıyı açan herkes görür.'
+      : ortakDurum === 'kapali' ? 'Ortak notlara şu an ulaşılamıyor. Notunuz bu cihazda saklandı, bağlantı gelince paylaşılır.'
+      : 'Ortak notlar yükleniyor.';
+  }
+  function durumYaz() { durumYazilari.forEach(function (e) { e.textContent = durumMetni(); }); }
+
+  function sayac() {
+    var k = tumNotSayisi(), acik = liste.classList.contains('acik');
+    notDugme.textContent = acik ? 'Kılavuza dön' : (k ? 'Notlar (' + k + ')' : 'Notlar');
+    notDugme.className = k && !acik ? 'dolu' : '';
+  }
   function listeyiKur() {
-    var hepsi = depo.oku();
-    var sira = Object.keys(hepsi).map(Number).sort(function (a, b) { return a - b; });
     liste.textContent = '';
-    var ic = document.createElement('div'); ic.className = 'ic';
-    var h = document.createElement('h2'); h.textContent = 'Notlarım';
-    var p = document.createElement('p'); p.className = 'acik-yazi';
-    p.textContent = sira.length
-      ? 'Notlar bu cihazda saklanır. Hepsini tek mesajla gruba gönderebilirsiniz.'
-      : 'Henüz not yok. Bir sayfanın altındaki “Not bırak” ile başlayabilirsiniz.';
-    ic.appendChild(h); ic.appendChild(p);
-    sira.forEach(function (n) {
-      var m = document.createElement('div'); m.className = 'madde';
-      var b = document.createElement('b'); b.textContent = etiket(n);
-      m.appendChild(b); m.appendChild(document.createTextNode(hepsi[n]));
-      ic.appendChild(m);
+    var ic = el('div', 'ic');
+    ic.appendChild(el('h2', '', 'Notlar'));
+    var p = el('p', 'acik-yazi', durumMetni()); durumYazilari = durumYazilari.filter(function (e) { return document.body.contains(e); }); durumYazilari.push(p);
+    ic.appendChild(p);
+    var hepsi = [];
+    anahtarlar.forEach(function (a, i) {
+      var ns = sayfaNotlari(a);
+      if (!ns.length) return;
+      ic.appendChild(el('div', 'sayfa-adi', etiket(i)));
+      ns.forEach(function (x) { ic.appendChild(notSatiri(x)); hepsi.push(etiket(i) + ' · ' + (x.n.a || 'İsimsiz') + ':\n' + x.n.m); });
     });
-    if (sira.length) {
-      var satir = document.createElement('div'); satir.className = 'satir';
+    if (!hepsi.length) ic.appendChild(el('p', 'acik-yazi', 'Henüz not yok. Bir sayfanın altındaki “Not bırak” ile başlayabilirsiniz.'));
+    else {
+      var satir = el('div', 'satir');
       var g = dugme('Hepsini WhatsApp’a gönder', 'dolu');
-      g.addEventListener('click', function () {
-        gonder('Kılavuz notlarım\n\n' + sira.map(function (n) { return etiket(n) + ':\n' + hepsi[n]; }).join('\n\n'));
-      });
+      g.addEventListener('click', function () { gonder('Kılavuz notları\n\n' + hepsi.join('\n\n')); });
       satir.appendChild(g); ic.appendChild(satir);
     }
     liste.appendChild(ic);
   }
-
   notDugme.addEventListener('click', function () {
     liste.classList.toggle('acik');
-    if (liste.classList.contains('acik')) listeyiKur();
+    if (liste.classList.contains('acik')) { listeyiKur(); esitle(); }
     sayac();
   });
+  function herseyiYansit() {
+    yansiticilar.forEach(function (f) { f(); });
+    if (liste.classList.contains('acik')) listeyiKur();
+    sayac();
+  }
 
+  var sayim = {};
   sayfalar.forEach(function (s, i) {
     var n = i + 1;
-    basliklar.push(baslik(s, n));
-    var kap = document.createElement('div'); kap.className = 'sayfa'; kap.id = 'sayfa-' + n;
-    var cerceve = document.createElement('div'); cerceve.className = 'cerceve';
+    var b = baslik(s, n); basliklar.push(b);
+    sayim[b] = (sayim[b] || 0) + 1;
+    var anahtar = b + (sayim[b] > 1 ? ' ' + sayim[b] : ''); anahtarlar.push(anahtar);
+
+    var kap = el('div', 'sayfa'); kap.id = 'sayfa-' + n;
+    var cerceve = el('div', 'cerceve');
     s.parentNode.insertBefore(kap, s);
     cerceve.appendChild(s); kap.appendChild(cerceve);
 
-    var alt = document.createElement('div'); alt.className = 'not-serit';
-    var no = document.createElement('span'); no.textContent = n + ' / ' + toplam + ' · ' + basliklar[i];
+    var alt = el('div', 'not-serit');
     var ac = dugme('Not bırak');
     var buyut = dugme('Büyüt', 'buyut');
-    var grup = document.createElement('span'); grup.className = 'dugmeler';
+    var grup = el('span', 'dugmeler');
     grup.appendChild(buyut); grup.appendChild(ac);
-    alt.appendChild(no); alt.appendChild(grup); kap.appendChild(alt);
-    function cevir() {
+    alt.appendChild(el('span', '', n + ' / ' + toplam + ' · ' + b)); alt.appendChild(grup); kap.appendChild(alt);
+    buyut.addEventListener('click', function () {
       cerceve.classList.toggle('buyuk');
       buyut.textContent = cerceve.classList.contains('buyuk') ? 'Küçült' : 'Büyüt';
       olcekle();
-    }
-    buyut.addEventListener('click', cevir);
+    });
 
-    var kutu = document.createElement('div'); kutu.className = 'not-kutu';
+    var kutu = el('div', 'not-kutu');
+    var digerleri = el('div', 'digerleri');
+    var adAlan = document.createElement('input'); adAlan.type = 'text'; adAlan.placeholder = 'Adınız'; adAlan.maxLength = 40;
+    adAlan.setAttribute('aria-label', 'Adınız');
     var alan = document.createElement('textarea');
     alan.placeholder = 'Bu sayfa için notunuz ya da yorumunuz';
-    alan.setAttribute('aria-label', etiket(n) + ' için not');
-    var satir = document.createElement('div'); satir.className = 'satir';
+    alan.setAttribute('aria-label', etiket(i) + ' için not');
+    var satir = el('div', 'satir');
     var kaydet = dugme('Kaydet', 'dolu');
     var yolla = dugme('WhatsApp’a gönder');
-    var sil = dugme('Sil');
+    var sil = dugme('Notumu sil');
+    var durum = el('div', 'durum', durumMetni()); durumYazilari.push(durum);
     satir.appendChild(kaydet); satir.appendChild(yolla); satir.appendChild(sil);
-    kutu.appendChild(alan); kutu.appendChild(satir); kap.appendChild(kutu);
+    kutu.appendChild(digerleri); kutu.appendChild(adAlan); kutu.appendChild(alan); kutu.appendChild(satir); kutu.appendChild(durum); kap.appendChild(kutu);
 
     function yansit() {
-      var v = depo.oku()[n];
-      ac.textContent = v ? 'Notu gör' : 'Not bırak';
-      ac.className = v ? 'var' : '';
+      var ns = sayfaNotlari(anahtar);
+      ac.textContent = ns.length ? 'Notlar (' + ns.length + ')' : 'Not bırak';
+      ac.className = ns.length ? 'var' : '';
+      digerleri.textContent = '';
+      ns.forEach(function (x) { digerleri.appendChild(notSatiri(x)); });
     }
+    yansiticilar.push(yansit);
     function sakla() {
-      var hepsi = depo.oku(); var v = alan.value.trim();
-      if (v) hepsi[n] = v; else delete hepsi[n];
-      depo.yaz(hepsi); yansit(); sayac();
+      var v = alan.value.trim(), a = adAlan.value.trim();
+      if (a !== kimlik.ad) { kimlik.ad = a; yerelYaz(KIMLIK, kimlik); }
+      var eski = notlar[benimId(anahtar)];
+      if (!v && !(eski && eski.m)) return v;
+      if (eski && eski.m === v && eski.a === a) return v;
+      notlar[benimId(anahtar)] = { s: anahtar, a: a, m: v, t: Date.now() };
+      yerelYaz(YEREL, notlar);
+      herseyiYansit(); esitle();
       return v;
     }
     ac.addEventListener('click', function () {
       kutu.classList.toggle('acik');
-      if (kutu.classList.contains('acik')) { alan.value = depo.oku()[n] || ''; alan.focus(); }
+      if (kutu.classList.contains('acik')) {
+        var benim = notlar[benimId(anahtar)];
+        alan.value = benim ? benim.m : ''; adAlan.value = kimlik.ad || '';
+        (kimlik.ad ? alan : adAlan).focus();
+        esitle();
+      }
     });
-    kaydet.addEventListener('click', function () { sakla(); kutu.classList.remove('acik'); });
-    yolla.addEventListener('click', function () { var v = sakla(); if (v) gonder(etiket(n) + ':\n' + v); });
-    sil.addEventListener('click', function () { alan.value = ''; sakla(); kutu.classList.remove('acik'); });
+    kaydet.addEventListener('click', function () { sakla(); });
+    yolla.addEventListener('click', function () { var v = sakla(); if (v) gonder(etiket(i) + ':\n' + v); });
+    sil.addEventListener('click', function () { alan.value = ''; sakla(); });
     yansit();
   });
 
@@ -458,6 +543,9 @@ table.t td{padding:0 22px;height:55px;letter-spacing:.06em}
   }
   window.addEventListener('resize', olcekle);
   olcekle(); sayac();
+  esitle();
+  setInterval(function () { if (!document.hidden) esitle(); }, 30000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) esitle(); });
 })();
 
 </script>
