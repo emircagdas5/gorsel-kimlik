@@ -403,7 +403,8 @@ table.t td{padding:0 22px;height:55px;letter-spacing:.06em}
   function tumNotSayisi() { var c = 0; for (var k in notlar) if (Object.prototype.hasOwnProperty.call(notlar, k) && notlar[k].m) c++; return c; }
   function notSatiri(x) {
     var m = el('div', 'madde' + (x.k.split('|')[0] === kimlik.id ? ' benim' : ''));
-    m.appendChild(el('b', '', x.n.a || 'İsimsiz'));
+    var z = new Date(x.n.t).toLocaleString('tr-TR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+    m.appendChild(el('b', '', (x.n.a || 'İsimsiz') + ' · ' + z));
     m.appendChild(document.createTextNode(x.n.m));
     return m;
   }
